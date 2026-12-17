@@ -8,11 +8,12 @@ import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 //   253    LF, 254 space, 255 anything else (punctuation, non-ASCII, ...)
 //
 // The first four non-space characters are checked as CC + check digits and
-// kept aside as `head`, their value as a 6-digit number. The body then
-// accumulates m = body-as-integer, reduced mod 97 only when m passes 9e13:
-// entering any step m <= 9e13, so m*100+99 < 2^53 and every step (and the
-// % 97) is exact in a double. The rearranged number is body followed by
-// head, so the line is valid iff ((m % 97) * 10^6 + head) % 97 === 1.
+// kept aside as `head`, their 6-digit value pre-reduced mod 97. The body
+// then accumulates m = body-as-integer, reduced mod 97 only when m passes
+// 9e13: entering any step m <= 9e13, so m*100+99 < 2^53 and every step
+// (and the % 97) is exact in a double. The rearranged number is body
+// followed by the 6-digit head and 10^6 mod 97 is 27, so the line is
+// valid iff ((m % 97) * 27 + head) % 97 === 1.
 //
 // As soon as a line's answer is decided (fewer than two leading letters,
 // a non-digit check digit, a bad character, a 35th character) the rest of
@@ -81,14 +82,23 @@ function run(buf) {
     while (b === 32) b = buf[++i];
     t = TAB[b];
     if (t > 9) { emit(c1, c2, false); while (buf[i] !== 10) i++; i++; continue; }
-    const head = ((v1 * 100 + v2) * 10 + d3) * 10 + t;
+    // Head kept pre-reduced mod 97; only its residue matters at the end.
+    const head = (((v1 * 100 + v2) * 10 + d3) * 10 + t) % 97;
     i++;
     // Body: letters and digits only, 15..34 characters in all.
     let n = 4;
     let m = 0;
     for (;;) {
       t = TAB[buf[i++]];
-      if (t < 128) {
+      // Sentinel bytes (space/LF/bad) are the only table values above 99;
+      // testing that first keeps the letter/digit path in one fallthrough
+      // block. Measured neutral-to-slightly-faster than testing t < 128
+      // first on mixed, letter-heavy and long-line inputs.
+      if (t > 99) {
+        if (t === 254) continue; // space
+        if (t === 253) break; // LF: end of line
+        emit(c1, c2, false); while (buf[i] !== 10) i++; i++; continue outer;
+      } else {
         if (++n === 35) { emit(c1, c2, false); while (buf[i] !== 10) i++; i++; continue outer; }
         if (t < 10) {
           const t2 = TAB[buf[i]];
@@ -104,15 +114,11 @@ function run(buf) {
           m = m * 100 + (t & 63);
           if (m > 9e13) m %= 97;
         }
-      } else if (t === 254) {
-        continue; // space
-      } else if (t === 253) {
-        break; // LF: end of line
-      } else {
-        emit(c1, c2, false); while (buf[i] !== 10) i++; i++; continue outer;
       }
     }
-    emit(c1, c2, n >= 15 && ((m % 97) * 1000000 + head) % 97 === 1);
+    // Rearranged number is body then the 6-digit head, and 10^6 mod 97
+    // is 27, so with head pre-reduced this is the whole checksum test.
+    emit(c1, c2, n >= 15 && ((m % 97) * 27 + head) % 97 === 1);
   }
   return out.subarray(0, o);
 }

@@ -35,12 +35,15 @@ The validator itself is a single pass over the input `Buffer`:
   10–35, both cases), LF, space, or anything else. No regex, no per-line
   strings, no `BigInt`.
 - The first four non-space characters are checked as country code + check
-  digits and kept as `head`, their value as a 6-digit number. The body
-  accumulates `m` as an integer, reduced mod 97 only when it passes 9e13 —
-  entering any step `m <= 9e13`, so `m * 100 + 99 < 2^53` and every step,
-  including the `% 97`, is exact in a double. Digit pairs fold into one
-  multiply. The rearranged number is body-then-head, so a line is valid iff
-  `((m % 97) * 10^6 + head) % 97 === 1`.
+  digits and kept as `head`, their 6-digit value pre-reduced mod 97. The
+  body accumulates `m` as an integer, reduced mod 97 only when it passes
+  9e13 — entering any step `m <= 9e13`, so `m * 100 + 99 < 2^53` and every
+  step, including the `% 97`, is exact in a double. Digit pairs fold into
+  one multiply, and the body loop tests the sentinel table values
+  (space/LF/bad, the only values above 99) first so the letter/digit path
+  is one fallthrough block. The rearranged number is body-then-head and
+  `10^6 mod 97` is 27, so a line is valid iff
+  `((m % 97) * 27 + head) % 97 === 1`.
 - The moment a line's answer is decided — fewer than two leading letters, a
   non-digit check digit, a punctuation/non-ASCII byte, a 35th character —
   the rest of the line is skipped with a plain byte scan (measurably faster
@@ -69,7 +72,12 @@ digit-pair folding, and the `main.ts` → `main.mjs` shim (167 ms). Variants
 that measured slower and were dropped: branchless multi-table body,
 generic pair processing, packed single-table body, inlined emit blocks,
 compact-head fast path, and removing the length check from the body loop
-(catastrophic on long lines).
+(catastrophic on long lines). A later round (sentinel-first body branch,
+head pre-reduced mod 97 with the `* 27` combine) measured neutral to
+slightly faster interleaved on the same mixes and was kept for the simpler
+final combine; four-digit folding, 32-bit output writes, a larger
+preallocated output buffer and hoisted table locals measured no better and
+were dropped.
 
 ## Correctness
 
